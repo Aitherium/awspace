@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "awspace"
+version = "0.1.0"
+description = "Turn any README.md or Space template into a GitHub Pages site and AitherSpaces org/profile card — zero deps, offline-first."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+# Stdlib-only by design (aw-family rule): installs offline with zero external
+# dependencies and works without an account.
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0"]
+
+[project.scripts]
+awspace = "awspace.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/Aitherium/awspace"
+Documentation = "https://github.com/Aitherium/awspace#readme"
+Repository = "https://github.com/Aitherium/awspace.git"
+Issues = "https://github.com/Aitherium/awspace/issues"
+
+[tool.setuptools]
+packages = ["awspace"]
+license-files = ["LICENSE"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W"]
+ignore = ["E501", "E402"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
