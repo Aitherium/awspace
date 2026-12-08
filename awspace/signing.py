@@ -268,19 +268,20 @@ def verify_bytes(
             from cryptography.hazmat.primitives import hashes
             from cryptography.hazmat.primitives.asymmetric import ec
             from cryptography.hazmat.primitives.asymmetric import utils as asym_utils
-
-            pub = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), raw_pub)
-            r = int.from_bytes(raw_sig[:32], "big")
-            s = int.from_bytes(raw_sig[32:], "big")
-            der_sig = asym_utils.encode_dss_signature(r, s)
-            pub.verify(der_sig, message, ec.ECDSA(hashes.SHA256()))
-            return True
-        except InvalidSignature:
-            return False
         except ImportError:
             pass
-        except Exception:  # noqa: BLE001
-            return False
+        else:
+            try:
+                pub = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), raw_pub)
+                r = int.from_bytes(raw_sig[:32], "big")
+                s = int.from_bytes(raw_sig[32:], "big")
+                der_sig = asym_utils.encode_dss_signature(r, s)
+                pub.verify(der_sig, message, ec.ECDSA(hashes.SHA256()))
+                return True
+            except InvalidSignature:
+                return False
+            except Exception:  # noqa: BLE001
+                return False
     try:
         return _verify_bytes_openssl(raw_pub, message, raw_sig)
     except Exception:  # noqa: BLE001
