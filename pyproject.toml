@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "awspace"
-version = "0.1.0"
+version = "0.2.0"
 description = "Turn any README.md or Space template into a GitHub Pages site and AitherSpaces org/profile card — zero deps, offline-first."
 readme = "README.md"
 requires-python = ">=3.10"

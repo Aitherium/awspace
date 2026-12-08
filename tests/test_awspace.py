@@ -106,6 +106,111 @@ def test_signed_space_json_verifies_with_p256_keypair(tmp_path: Path):
     assert len(base64.b64decode(envelope["pubkey"], validate=True)) == 65
 
 
+def test_tier2_and_tier3_constellation_and_managed_agents(tmp_path: Path):
+    md = """---
+title: Aitherium
+tagline: Sovereign agent platform.
+audience: business
+handle: aitherium
+workspace_id: ws_aitherium
+town_parcel: aitherium
+openaw_project: openaw
+aionyn_feed: true
+relay_channels: ["#space-aitherium"]
+shadowbroker_topics: [agents, osint]
+managed_agents:
+  - slug: support-concierge
+    access: public
+    handoff_relay: "#space-aitherium"
+experiences:
+  - slug: darkmatter-stage
+    kind: world_space
+  - slug: live-research
+    kind: app_showcase
+---
+
+# Aitherium
+
+Full constellation + managed agents.
+"""
+    (tmp_path / "README.md").write_text(md, encoding="utf-8")
+    built = build_space(tmp_path, sign=False)
+    env = json.loads((Path(built["out_dir"]) / "space.json").read_text(encoding="utf-8"))
+    blocks = env["config"]["blocks"]
+    types = [b["type"] for b in blocks]
+    assert types == ["readme_card", "relay_presence", "profile_agent", "app_showcase", "world_space"]
+    constellation = blocks[0]["config"]["constellation"]
+    assert constellation["audience"] == "business"
+    assert constellation["workspace_id"] == "ws_aitherium"
+    assert constellation["town_parcel"] == "aitherium"
+    assert constellation["openaw_project"] == "openaw"
+    assert constellation["aionyn_feed"] is True
+    assert constellation["shadowbroker_topics"] == ["agents", "osint"]
+    assert blocks[2]["config"]["agent_slug"] == "support-concierge"
+    assert blocks[2]["config"]["workspace_id"] == "ws_aitherium"
+
+
+def test_tier3_cross_verify_and_workspace_ownership_guard(tmp_path: Path):
+    import sys
+
+    aitheros_root = Path(__file__).resolve().parents[3]
+    if not (aitheros_root / "lib" / "social" / "space_doc.py").exists():
+        pytest.skip("monorepo lib.social not present in standalone install")
+    if str(aitheros_root) not in sys.path:
+        sys.path.insert(0, str(aitheros_root))
+
+    from awspace.signing import derive_anon_handle, generate_keypair
+    from lib.social import space_doc
+    from lib.social.MySpaceManager import strip_unauthorized_workspace_blocks
+
+    kp, pub = generate_keypair(tmp_path / "space.key")
+    h = derive_anon_handle(pub)
+    src = tmp_path / "site"
+    src.mkdir()
+    (src / "README.md").write_text(
+        f"---\ntitle: Aitherium\naudience: business\nhandle: {h}\nworkspace_id: ws_aitherium\n"
+        'relay_channels: ["#space-aitherium"]\nmanaged_agents:\n  - slug: concierge\n'
+        "experiences:\n  - slug: stage\n    kind: world_space\n  - slug: apps\n    kind: app_showcase\n---\n# Aitherium\n",
+        encoding="utf-8",
+    )
+    built = build_space(src, key_path=kp)
+    raw = (Path(built["out_dir"]) / "space.json").read_bytes()
+    ok, doc, status = space_doc.verify_space_doc(raw, expect_handle=h, expect_pubkey_b64=pub, min_issued_at=0)
+    assert ok and status == "ok"
+
+    kept = strip_unauthorized_workspace_blocks(doc["config"], {"ws_aitherium"})
+    stripped = strip_unauthorized_workspace_blocks(doc["config"], set())
+    assert len(kept["blocks"]) == 5
+    assert [b["type"] for b in stripped["blocks"]] == ["readme_card", "relay_presence"]
+
+
+def test_academy_edu_and_core_gov_audience_lanes(tmp_path: Path):
+    edu_dir = tmp_path / "edu"
+    edu_dir.mkdir()
+    (edu_dir / "README.md").write_text(
+        "---\ntitle: Physics 101\naudience: edu\nacademy_id: ac_stem\nclassroom_id: cls_phys101\n---\n# Physics 101\n",
+        encoding="utf-8",
+    )
+    edu_built = build_space(edu_dir, sign=False)
+    edu_env = json.loads((Path(edu_built["out_dir"]) / "space.json").read_text(encoding="utf-8"))
+    edu_const = edu_env["config"]["blocks"][0]["config"]["constellation"]
+    assert edu_const["audience"] == "edu"
+    assert edu_const["academy_id"] == "ac_stem"
+    assert edu_const["classroom_id"] == "cls_phys101"
+
+    gov_dir = tmp_path / "gov"
+    gov_dir.mkdir()
+    (gov_dir / "README.md").write_text(
+        "---\ntitle: City Open Portal\naudience: gov\nenclave_id: core_muni_01\n---\n# City Open Portal\n",
+        encoding="utf-8",
+    )
+    gov_built = build_space(gov_dir, sign=False)
+    gov_env = json.loads((Path(gov_built["out_dir"]) / "space.json").read_text(encoding="utf-8"))
+    gov_const = gov_env["config"]["blocks"][0]["config"]["constellation"]
+    assert gov_const["audience"] == "gov"
+    assert gov_const["enclave_id"] == "core_muni_01"
+
+
 def test_local_chat_workflow_downloads_release_tarball(tmp_path: Path):
     init_space(tmp_path, template="local-chat", name="Edge Chat", handle="edge")
     wf = (tmp_path / ".github" / "workflows" / "pages.yml").read_text(encoding="utf-8")
@@ -141,3 +246,51 @@ def test_publish_dry_run_and_cli_smoke(tmp_path: Path, capsys):
     captured = json.loads(capsys.readouterr().out)
     assert captured["title"] == "Aitherium"
     assert captured["handle"] == "aitherium"
+
+
+def test_publish_space_defaults_to_api_aitherium_com(tmp_path: Path):
+    from awspace.cli import build_parser
+
+    init_space(tmp_path, template="readme", name="Aitherium", handle="aitherium")
+    res = publish_space(tmp_path, repo="Aitherium/README", register=True, dry_run=True)
+    reg = [s for s in res["steps"] if s["step"] == "aitherspaces_register"][0]
+    assert reg["endpoint"] == "https://api.aitherium.com/api/myspace/origin"
+    args = build_parser().parse_args(["publish", "--repo", "Aitherium/README"])
+    assert args.api == "https://api.aitherium.com"
+
+
+def test_signed_and_unsigned_envelopes_share_signing_prefix_and_readme_card_metadata(tmp_path: Path):
+    from awspace.signing import derive_anon_handle, generate_keypair
+
+    kp, pub = generate_keypair(tmp_path / "space.key")
+    handle = derive_anon_handle(pub)
+    src = tmp_path / "site"
+    src.mkdir()
+    (src / "README.md").write_text(
+        f"---\ntitle: Constellation Node\ntagline: Sovereign card.\n"
+        f"audience: developer\nhandle: {handle}\n"
+        f'relay_channels: ["space-node", "#space-node", "commons"]\n'
+        f"shadowbroker_topics: [AI, Cyber]\n---\n\n"
+        f"# Constellation Node\n\nPlain summary paragraph for indexers.\n",
+        encoding="utf-8",
+    )
+
+    unsigned_built = build_space(src, out_dir=tmp_path / "out-unsigned", sign=False)
+    signed_built = build_space(src, out_dir=tmp_path / "out-signed", key_path=kp)
+
+    u_env = json.loads((Path(unsigned_built["out_dir"]) / "space.json").read_text(encoding="utf-8"))
+    s_env = json.loads((Path(signed_built["out_dir"]) / "space.json").read_text(encoding="utf-8"))
+
+    assert u_env["signing_prefix"] == "aitherspace.v1."
+    assert s_env["signing_prefix"] == "aitherspace.v1."
+
+    u_doc = json.loads(base64.b64decode(u_env["payload"]).decode("utf-8"))
+    s_doc = json.loads(base64.b64decode(s_env["payload"]).decode("utf-8"))
+    u_rc = u_doc["config"]["blocks"][0]["config"]
+    s_rc = s_doc["config"]["blocks"][0]["config"]
+
+    assert u_rc["excerpt"] == "Plain summary paragraph for indexers."
+    assert s_rc["excerpt"] == u_rc["excerpt"]
+    assert u_rc["constellation"]["relay_channels"] == ["#space-node", "#commons"]
+    assert s_rc["constellation"] == u_rc["constellation"]
+    assert s_rc["constellation"]["shadowbroker_topics"] == ["ai", "cyber"]

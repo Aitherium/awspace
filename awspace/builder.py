@@ -482,7 +482,118 @@ def build_page_config(
     card: Dict[str, Any],
     readme_body: str,
 ) -> Dict[str, Any]:
-    """Build the AitherSpaces ``page_config`` object validated by ``MySpaceManager.validate_config``."""
+    """Build the AitherSpaces ``page_config`` object validated by ``MySpaceManager.validate_config``.
+
+    Emits the ``readme_card`` block plus optional Tier 2 (constellation/relay)
+    and Tier 3 (Platform Workspace ``managed_agents`` and ``experiences``) blocks.
+    """
+    workspace_id = str(card.get("workspace_id") or "").strip()
+    audience = str(card.get("audience") or "developer").strip().lower()
+    constellation: Dict[str, Any] = {}
+    if audience in ("casual", "family", "business", "developer", "edu", "gov"):
+        constellation["audience"] = audience
+    if workspace_id:
+        constellation["workspace_id"] = workspace_id
+    for key in ("academy_id", "classroom_id", "enclave_id", "town_parcel", "openaw_project"):
+        val = str(card.get(key) or "").strip()
+        if val:
+            constellation[key] = val
+    if card.get("aionyn_feed"):
+        constellation["aionyn_feed"] = True
+    raw_topics = card.get("shadowbroker_topics") or []
+    topics = [str(t).strip().lower() for t in raw_topics if str(t).strip()][:8]
+    if topics:
+        constellation["shadowbroker_topics"] = topics
+    raw_channels = card.get("relay_channels") or []
+    norm_channels: list[str] = []
+    for ch in raw_channels:
+        cleaned = str(ch).strip().lstrip("#")
+        if cleaned:
+            norm_ch = f"#{cleaned}"
+            if norm_ch not in norm_channels:
+                norm_channels.append(norm_ch)
+        if len(norm_channels) >= 8:
+            break
+    if norm_channels:
+        constellation["relay_channels"] = norm_channels
+
+    excerpt = str(card.get("summary") or config.get("tagline") or "").strip()[:360]
+
+    blocks: list[Dict[str, Any]] = [
+        {
+            "id": "readme-card-1",
+            "type": "readme_card",
+            "order": 0,
+            "config": {
+                "title": config["name"],
+                "tagline": config["tagline"],
+                "excerpt": excerpt,
+                "accent_color": config["accentColor"],
+                "markdown": readme_body[:24000],
+                "badges": card.get("badges") or [],
+                **({"constellation": constellation} if constellation else {}),
+            },
+        }
+    ]
+    order = 1
+
+    relay_channels = norm_channels
+    if relay_channels:
+        blocks.append({
+            "id": "relay-presence-1",
+            "type": "relay_presence",
+            "order": order,
+            "config": {
+                "channels": [{"name": ch, "description": f"Live room for {config['name']}"} for ch in relay_channels[:6]],
+            },
+        })
+        order += 1
+
+    for idx, agent in enumerate((card.get("managed_agents") or [])[:4], 1):
+        slug = str(agent.get("slug") or "").strip()
+        if not slug:
+            continue
+        blocks.append({
+            "id": f"managed-agent-{idx}",
+            "type": "profile_agent",
+            "order": order,
+            "config": {
+                "agent_slug": slug,
+                "agent_name": str(agent.get("name") or slug),
+                "greeting": str(agent.get("greeting") or f"Hi, I'm {slug} — a managed agent for {config['name']}."),
+                "access": str(agent.get("access") or "public"),
+                "handoff_relay": str(agent.get("handoff_relay") or (relay_channels[0] if relay_channels else "")),
+                **({"workspace_id": workspace_id} if workspace_id else {}),
+            },
+        })
+        order += 1
+
+    experiences = card.get("experiences") or []
+    if any(str(e.get("kind") or "") == "app_showcase" for e in experiences):
+        blocks.append({
+            "id": "app-showcase-1",
+            "type": "app_showcase",
+            "order": order,
+            "config": {
+                **({"workspace_id": workspace_id} if workspace_id else {}),
+                "slugs": [str(e["slug"]) for e in experiences if str(e.get("kind") or "") == "app_showcase"][:8],
+            },
+        })
+        order += 1
+
+    for idx, exp in enumerate(experiences[:4], 1):
+        if str(exp.get("kind") or "") == "world_space":
+            blocks.append({
+                "id": f"world-space-{idx}",
+                "type": "world_space",
+                "order": order,
+                "config": {
+                    "slug": str(exp["slug"]),
+                    **({"workspace_id": workspace_id} if workspace_id else {}),
+                },
+            })
+            order += 1
+
     return {
         "version": 1,
         "theme": {
@@ -493,20 +604,7 @@ def build_page_config(
         },
         "profile_song": {"url": "", "title": "", "artist": "", "autoplay": False},
         "mood": {"emoji": card.get("emoji") or "", "text": config["tagline"][:120]},
-        "blocks": [
-            {
-                "id": "readme-card-1",
-                "type": "readme_card",
-                "order": 0,
-                "config": {
-                    "title": config["name"],
-                    "tagline": config["tagline"],
-                    "accent_color": config["accentColor"],
-                    "markdown": readme_body[:24000],
-                    "badges": card.get("badges") or [],
-                },
-            }
-        ],
+        "blocks": blocks,
     }
 
 
@@ -525,14 +623,17 @@ def build_space_envelope(
     """
     page_config = build_page_config(config, card, readme_body)
     if key_path is not None and Path(key_path).exists():
-        from awspace.signing import sign_space_doc
+        from awspace.signing import SIGN_PREFIX, sign_space_doc
 
-        return sign_space_doc(
+        envelope = sign_space_doc(
             handle=config["handle"],
             config=page_config,
             key_path=Path(key_path),
             issued_at=issued_at,
         )
+        prefix = SIGN_PREFIX.decode("ascii") if isinstance(SIGN_PREFIX, bytes) else str(SIGN_PREFIX)
+        envelope.setdefault("signing_prefix", prefix)
+        return envelope
 
     inner_doc = {
         "v": 1,

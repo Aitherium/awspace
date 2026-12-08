@@ -184,7 +184,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_pub.add_argument("--repo", required=True, help="GitHub repo (owner/repo, e.g. Aitherium/README)")
     p_pub.add_argument("--create", action="store_true", help="Initialize git, create the GitHub repo, and push main")
     p_pub.add_argument("--register", action="store_true", help="Register space.json origin with AitherSpaces")
-    p_pub.add_argument("--api", default="https://portal.aitherium.com", help="AitherSpaces API base URL")
+    p_pub.add_argument("--api", default="https://api.aitherium.com", help="AitherSpaces API base URL")
     p_pub.add_argument("--key", help="Path to P-256 PEM key for signing space.json")
     p_pub.add_argument("--dry-run", action="store_true", help="Build locally and print planned remote steps")
     p_pub.add_argument("--json", action="store_true")

@@ -166,7 +166,7 @@ def publish_space(
     repo: str,
     create: bool = False,
     register: bool = False,
-    api_base: str = "https://portal.aitherium.com",
+    api_base: str = "https://api.aitherium.com",
     key_path: Optional[Path] = None,
     dry_run: bool = False,
 ) -> Dict[str, Any]:

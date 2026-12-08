@@ -46,8 +46,9 @@ def _parse_scalar(raw: str) -> Any:
 def parse_frontmatter(text: str) -> Tuple[Dict[str, Any], str]:
     """Split optional ``---`` YAML frontmatter from a Markdown document.
 
-    Supports flat key/value pairs, inline lists ``[a, b]``, and simple
-    ``- item`` block lists without requiring PyYAML.
+    Supports flat key/value pairs, inline lists ``[a, b]``, simple ``- item``
+    block lists, and 1-level lists of mappings (e.g. ``managed_agents`` /
+    ``experiences``) without requiring PyYAML.
     """
     match = _FRONTMATTER_RE.match(text)
     if not match:
@@ -62,9 +63,22 @@ def parse_frontmatter(text: str) -> Tuple[Dict[str, Any], str]:
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
+        indent = len(line) - len(line.lstrip(" "))
         if stripped.startswith("- ") and current_list_key is not None:
-            meta.setdefault(current_list_key, []).append(_parse_scalar(stripped[2:]))
+            item_raw = stripped[2:].strip()
+            if ":" in item_raw and not item_raw.startswith(("http://", "https://", '"', "'")):
+                k, _, v = item_raw.partition(":")
+                meta.setdefault(current_list_key, []).append({k.strip(): _parse_scalar(v)})
+            else:
+                meta.setdefault(current_list_key, []).append(_parse_scalar(item_raw))
             continue
+        if indent >= 2 and current_list_key is not None and ":" in stripped:
+            items = meta.get(current_list_key)
+            if isinstance(items, list) and items and isinstance(items[-1], dict):
+                k, _, v = stripped.partition(":")
+                if k.strip():
+                    items[-1][k.strip()] = _parse_scalar(v)
+                continue
         if ":" in line:
             key, _, rest = line.partition(":")
             key = key.strip()
@@ -160,6 +174,28 @@ def extract_org_card(meta: Dict[str, Any], body: str) -> Dict[str, Any]:
         "emoji": str(meta.get("emoji") or "").strip(),
         "badges": badges[:12],
         "tags": list(meta.get("tags") or []) if isinstance(meta.get("tags"), list) else [],
+        "audience": str(meta.get("audience") or "developer").strip().lower()
+        if str(meta.get("audience") or "").strip().lower() in ("casual", "family", "business", "developer", "edu", "gov")
+        else "developer",
+        "workspace_id": str(meta.get("workspace_id") or "").strip(),
+        "academy_id": str(meta.get("academy_id") or "").strip(),
+        "classroom_id": str(meta.get("classroom_id") or "").strip(),
+        "enclave_id": str(meta.get("enclave_id") or "").strip(),
+        "town_parcel": str(meta.get("town_parcel") or "").strip(),
+        "openaw_project": str(meta.get("openaw_project") or "").strip(),
+        "aionyn_feed": bool(meta.get("aionyn_feed", False)),
+        "relay_channels": [
+            str(c).strip() for c in (meta.get("relay_channels") or []) if isinstance(c, str) and c.strip()
+        ] if isinstance(meta.get("relay_channels"), list) else [],
+        "shadowbroker_topics": [
+            str(t).strip() for t in (meta.get("shadowbroker_topics") or []) if isinstance(t, str) and t.strip()
+        ] if isinstance(meta.get("shadowbroker_topics"), list) else [],
+        "managed_agents": [
+            dict(a) for a in (meta.get("managed_agents") or []) if isinstance(a, dict) and a.get("slug")
+        ] if isinstance(meta.get("managed_agents"), list) else [],
+        "experiences": [
+            dict(e) for e in (meta.get("experiences") or []) if isinstance(e, dict) and e.get("slug")
+        ] if isinstance(meta.get("experiences"), list) else [],
     }
 
 
