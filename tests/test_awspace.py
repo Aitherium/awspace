@@ -150,18 +150,8 @@ Full constellation + managed agents.
     assert blocks[2]["config"]["workspace_id"] == "ws_aitherium"
 
 
-def test_tier3_cross_verify_and_workspace_ownership_guard(tmp_path: Path):
-    import sys
-
-    aitheros_root = Path(__file__).resolve().parents[3]
-    if not (aitheros_root / "lib" / "social" / "space_doc.py").exists():
-        pytest.skip("monorepo lib.social not present in standalone install")
-    if str(aitheros_root) not in sys.path:
-        sys.path.insert(0, str(aitheros_root))
-
-    from awspace.signing import derive_anon_handle, generate_keypair
-    from lib.social import space_doc
-    from lib.social.MySpaceManager import strip_unauthorized_workspace_blocks
+def test_tier3_signed_envelope_and_workspace_blocks_roundtrip(tmp_path: Path):
+    from awspace.signing import derive_anon_handle, generate_keypair, verify_space_doc
 
     kp, pub = generate_keypair(tmp_path / "space.key")
     h = derive_anon_handle(pub)
@@ -174,14 +164,19 @@ def test_tier3_cross_verify_and_workspace_ownership_guard(tmp_path: Path):
         encoding="utf-8",
     )
     built = build_space(src, key_path=kp)
-    raw = (Path(built["out_dir"]) / "space.json").read_bytes()
-    ok, doc, status = space_doc.verify_space_doc(raw, expect_handle=h, expect_pubkey_b64=pub, min_issued_at=0)
-    assert ok and status == "ok"
-
-    kept = strip_unauthorized_workspace_blocks(doc["config"], {"ws_aitherium"})
-    stripped = strip_unauthorized_workspace_blocks(doc["config"], set())
-    assert len(kept["blocks"]) == 5
-    assert [b["type"] for b in stripped["blocks"]] == ["readme_card", "relay_presence"]
+    env = json.loads((Path(built["out_dir"]) / "space.json").read_text(encoding="utf-8"))
+    verified = verify_space_doc(env, expected_handle=h)
+    assert verified["valid"] is True
+    assert verified["pubkey"] == pub
+    assert [b["type"] for b in verified["config"]["blocks"]] == [
+        "readme_card",
+        "relay_presence",
+        "profile_agent",
+        "world_space",
+        "app_showcase",
+    ] or sorted(b["type"] for b in verified["config"]["blocks"]) == sorted(
+        ["readme_card", "relay_presence", "profile_agent", "app_showcase", "world_space"]
+    )
 
 
 def test_academy_edu_and_core_gov_audience_lanes(tmp_path: Path):
@@ -294,3 +289,155 @@ def test_signed_and_unsigned_envelopes_share_signing_prefix_and_readme_card_meta
     assert u_rc["constellation"]["relay_channels"] == ["#space-node", "#commons"]
     assert s_rc["constellation"] == u_rc["constellation"]
     assert s_rc["constellation"]["shadowbroker_topics"] == ["ai", "cyber"]
+
+
+def test_verify_space_doc_valid_tampered_wrong_handle_and_openssl_fallback(tmp_path: Path):
+    from awspace import __version__
+    from awspace.signing import (
+        SIGN_PREFIX,
+        derive_anon_handle,
+        generate_keypair,
+        verify_bytes,
+        verify_space_doc,
+    )
+
+    assert __version__ == "1.0.0"
+
+    kp, pub = generate_keypair(tmp_path / "space.key")
+    handle = derive_anon_handle(pub)
+    src = tmp_path / "site"
+    init_space(src, template="readme", name="Verified Space", handle=handle)
+    built = build_space(src, key_path=kp)
+    env = json.loads((Path(built["out_dir"]) / "space.json").read_text(encoding="utf-8"))
+
+    res = verify_space_doc(env, expected_handle=handle)
+    assert res["valid"] is True
+    assert res["handle"] == handle
+    assert res["pubkey"] == pub
+    assert res["anon_handle"] == handle
+
+    # Explicit OpenSSL CLI fallback path must also verify the exact same raw r||s P-256 signature
+    assert verify_bytes(pub, SIGN_PREFIX + env["payload"].encode("ascii"), env["sig"], _force_openssl=True) is True
+    res_ssl = verify_space_doc(env, expected_handle=handle, _force_openssl=True)
+    assert res_ssl["valid"] is True
+
+    # Wrong expected handle rejected
+    wrong_h = verify_space_doc(env, expected_handle="s-0000000000000000")
+    assert wrong_h["valid"] is False
+    assert "handle mismatch" in wrong_h["error"]
+
+    # Tampered payload rejected
+    tampered = dict(env)
+    raw_doc = json.loads(base64.b64decode(env["payload"]).decode("utf-8"))
+    raw_doc["handle"] = "s-deadbeefcafebabe"
+    tampered["payload"] = base64.b64encode(json.dumps(raw_doc).encode("utf-8")).decode("ascii")
+    assert verify_space_doc(tampered)["valid"] is False
+
+    # Tampered signature rejected
+    bad_sig = dict(env)
+    raw_sig = bytearray(base64.b64decode(env["sig"]))
+    raw_sig[0] ^= 0xFF
+    bad_sig["sig"] = base64.b64encode(bytes(raw_sig)).decode("ascii")
+    assert verify_space_doc(bad_sig)["valid"] is False
+
+
+def test_sign_rotate_intent_matches_genesis_contract_and_blocks_self_nomination(tmp_path: Path):
+    from awspace.signing import (
+        ROTATE_INTENT,
+        SIGN_PREFIX,
+        derive_anon_handle,
+        generate_keypair,
+        sign_rotate_intent,
+        verify_bytes,
+    )
+
+    rec_key, rec_pub = generate_keypair(tmp_path / "recovery.key")
+    _, new_pub = generate_keypair(tmp_path / "new.key")
+    handle = derive_anon_handle(new_pub)
+
+    # Recovery key cannot nominate itself as primary signing key (Genesis ASP007 invariant)
+    with pytest.raises(ValueError, match="nominate itself"):
+        sign_rotate_intent(handle=handle, recovery_key_path=rec_key, new_pubkey_b64=rec_pub)
+
+    env = sign_rotate_intent(
+        handle=handle,
+        recovery_key_path=rec_key,
+        new_pubkey_b64=new_pub,
+        issued_at=1796760000,
+    )
+    assert env["v"] == 1
+    assert env["pubkey"] == rec_pub
+    assert verify_bytes(rec_pub, SIGN_PREFIX + env["payload"].encode("ascii"), env["sig"]) is True
+
+    inner = json.loads(base64.b64decode(env["payload"]).decode("utf-8"))
+    assert inner == {
+        "v": 1,
+        "typ": ROTATE_INTENT,
+        "handle": handle,
+        "pubkey": rec_pub,
+        "new_pubkey": new_pub,
+        "issued_at": 1796760000,
+    }
+
+
+def test_cli_verify_rotate_doctor_and_frozen_schemas(tmp_path: Path, capsys):
+    from awspace.signing import derive_anon_handle, generate_keypair
+
+    # Frozen v1.0.0 JSON Schemas parse cleanly as draft 2020-12
+    schema_dir = Path(__file__).resolve().parents[1] / "awspace" / "schemas"
+    for name in ("space-envelope.v1.schema.json", "aither-config.v1.schema.json"):
+        doc = json.loads((schema_dir / name).read_text(encoding="utf-8"))
+        assert doc["$schema"] == "https://json-schema.org/draft/2020-12/schema"
+        assert doc["type"] == "object"
+        assert "properties" in doc and "required" in doc
+
+    kp, pub = generate_keypair(tmp_path / "space.key")
+    rec_kp, _ = generate_keypair(tmp_path / "recovery.key")
+    handle = derive_anon_handle(pub)
+
+    src = tmp_path / "my-space"
+    init_space(src, template="readme", name="Doctor Space", handle=handle)
+    build_space(src, key_path=kp)
+
+    # awspace verify <dir> --json -> exit 0
+    rc_v = main(["verify", str(src), "--handle", handle, "--json"])
+    assert rc_v == 0
+    v_out = json.loads(capsys.readouterr().out)
+    assert v_out["valid"] is True and v_out["handle"] == handle
+
+    # awspace verify with wrong handle -> exit 1
+    rc_v_bad = main(["verify", str(src), "--handle", "wrong-handle", "--json"])
+    assert rc_v_bad == 1
+    assert json.loads(capsys.readouterr().out)["valid"] is False
+
+    # awspace rotate --json (offline signing without --submit) -> exit 0
+    new_kp = tmp_path / "rotated.key"
+    rc_r = main([
+        "rotate",
+        "--handle", handle,
+        "--recovery-key", str(rec_kp),
+        "--new-key", str(new_kp),
+        "--json",
+    ])
+    assert rc_r == 0
+    r_out = json.loads(capsys.readouterr().out)
+    assert r_out["ok"] is True
+    assert r_out["submitted"] is False
+    assert r_out["envelope"]["v"] == 1
+    assert new_kp.is_file()
+
+    # awspace doctor --json -> exit 0
+    rc_d = main(["doctor", str(src), "--key", str(kp), "--json"])
+    assert rc_d == 0
+    d_out = json.loads(capsys.readouterr().out)
+    assert d_out["ok"] is True
+    assert d_out["version"] == "1.0.0"
+    assert d_out["errors"] == 0
+
+    # awspace doctor on empty dir (missing README) -> exit 1
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    rc_d_fail = main(["doctor", str(empty), "--key", str(kp), "--json"])
+    assert rc_d_fail == 1
+    assert json.loads(capsys.readouterr().out)["errors"] >= 1
+

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__version__ = "0.2.0"
+__version__ = "1.0.0"
 
 from awspace.builder import (
     TEMPLATES,
@@ -15,6 +15,14 @@ from awspace.frontmatter import (
     parse_readme,
     render_markdown_safe,
 )
+from awspace.signing import (
+    derive_anon_handle,
+    generate_keypair,
+    sign_rotate_intent,
+    sign_space_doc,
+    verify_bytes,
+    verify_space_doc,
+)
 
 __all__ = [
     "__version__",
@@ -25,4 +33,10 @@ __all__ = [
     "parse_readme",
     "extract_org_card",
     "render_markdown_safe",
+    "derive_anon_handle",
+    "generate_keypair",
+    "sign_space_doc",
+    "verify_bytes",
+    "verify_space_doc",
+    "sign_rotate_intent",
 ]

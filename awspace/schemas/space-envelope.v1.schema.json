@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aitherium.org/schemas/awspace/space-envelope.v1.schema.json",
+  "title": "AitherSpaces Signed Space Envelope (v1.0.0)",
+  "description": "Frozen v1.0.0 P-256 ECDSA envelope served at space.json and verified by awspace verify and lib.social.space_doc.verify_space_doc.",
+  "type": "object",
+  "required": ["v", "payload", "sig", "pubkey"],
+  "properties": {
+    "v": {
+      "const": 1,
+      "description": "Envelope schema version."
+    },
+    "signing_prefix": {
+      "const": "aitherspace.v1.",
+      "description": "Optional explicit prefix prepended to payload before ECDSA P-256 SHA-256 signing."
+    },
+    "payload": {
+      "type": "string",
+      "minLength": 4,
+      "description": "Standard padded base64 UTF-8 JSON inner document ({v:1, handle, pubkey, issued_at, config})."
+    },
+    "sig": {
+      "type": "string",
+      "minLength": 86,
+      "maxLength": 92,
+      "description": "Standard padded base64 raw 64-byte r||s ECDSA P-256 SHA-256 signature over 'aitherspace.v1.' + payload."
+    },
+    "pubkey": {
+      "type": "string",
+      "minLength": 86,
+      "maxLength": 92,
+      "description": "Standard padded base64 65-byte uncompressed X9.62 P-256 public key (0x04 || X || Y)."
+    }
+  },
+  "additionalProperties": true
+}

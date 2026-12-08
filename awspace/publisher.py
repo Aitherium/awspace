@@ -12,6 +12,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
+from awspace import __version__
 from awspace.builder import build_space, resolve_space_config
 
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -45,7 +46,7 @@ def _github_api_request(
         headers={
             "Accept": "application/vnd.github+json",
             "Authorization": f"Bearer {token}",
-            "User-Agent": "awspace/0.1.0",
+            "User-Agent": f"awspace/{__version__}",
             "X-GitHub-Api-Version": "2022-11-28",
             **({"Content-Type": "application/json"} if data is not None else {}),
         },
@@ -140,7 +141,7 @@ def _register_with_aitherspaces(
     }
     headers = {
         "Content-Type": "application/json",
-        "User-Agent": "awspace/0.1.0",
+        "User-Agent": f"awspace/{__version__}",
     }
     if token:
         headers["Authorization"] = f"Bearer {token}"

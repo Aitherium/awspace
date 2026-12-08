@@ -57,8 +57,27 @@ Run `awspace templates` to list all supported templates:
 | Command | What it does |
 |---|---|
 | `awspace init [dir]` | Scaffolds `README.md`, `aither.config.json`, and `.github/workflows/pages.yml` |
-| `awspace build [dir]` | Compiles static GitHub Pages bundle + `space.json` offline |
+| `awspace keygen` | Generates a local P-256 signing keypair (`~/.aither/space.key`, mode `0600`) |
+| `awspace build [dir]` | Compiles static GitHub Pages bundle + P-256 signed `space.json` offline |
+| `awspace verify <path\|dir\|url>` | Verifies a signed `space.json` v1 envelope offline or live (with OpenSSL CLI fallback) |
+| `awspace rotate --handle H --recovery-key K` | Signs (and optionally `--submit`s) a Genesis `/api/anon-space/rotate` key-rotation envelope |
+| `awspace doctor [dir]` | Audits `README.md`, `aither.config.json`, P-256 key permissions, built `space.json`, and CLI tools |
 | `awspace card [path]` | Extracts structured Org / Profile Card metadata from `README.md` |
 | `awspace preview [dir]` | Serves the built Space locally with `Access-Control-Allow-Origin: *` |
 | `awspace publish [dir] --repo owner/repo` | Enables GitHub Pages (`build_type=workflow`) and optionally registers with AitherSpaces (`--register`) |
 | `awspace templates` | Lists available templates |
+
+## Frozen v1.0.0 Schemas
+
+- `awspace/schemas/space-envelope.v1.schema.json` — P-256 signed `space.json` envelope (`aitherspace.v1.`)
+- `awspace/schemas/aither-config.v1.schema.json` — static site `aither.config.json`
+
+## One-line install
+
+```bash
+# Linux / macOS / WSL2
+curl -fsSL https://a30.sh/awspace | sh
+
+# Windows PowerShell
+irm https://a30.run/awspace | iex
+```

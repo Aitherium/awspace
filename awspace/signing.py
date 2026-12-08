@@ -190,3 +190,225 @@ def sign_space_doc(
         "sig": sig_b64,
         "pubkey": pubkey_b64,
     }
+
+
+_P256_SPKI_PREFIX = bytes.fromhex(
+    "3059301306072a8648ce3d020106082a8648ce3d030107034200"
+)
+_P256_POINT_BYTES = 65
+ROTATE_INTENT = "rotate"
+
+
+def _der_int(val: bytes) -> bytes:
+    """Encode an unsigned big-endian integer as an ASN.1 DER INTEGER."""
+    stripped = val.lstrip(b"\x00") or b"\x00"
+    if stripped[0] & 0x80:
+        stripped = b"\x00" + stripped
+    return bytes([0x02, len(stripped)]) + stripped
+
+
+def _raw_rs_to_der(raw_sig: bytes) -> bytes:
+    """Convert raw 64-byte ``r || s`` ECDSA signature to ASN.1 DER."""
+    if len(raw_sig) != 64:
+        raise ValueError("raw P-256 signature must be exactly 64 bytes")
+    body = _der_int(raw_sig[:32]) + _der_int(raw_sig[32:])
+    return bytes([0x30, len(body)]) + body
+
+
+def _uncompressed_point_to_spki_pem(raw_pub: bytes) -> bytes:
+    """Wrap a 65-byte uncompressed X9.62 P-256 point into a PEM SubjectPublicKeyInfo."""
+    if len(raw_pub) != _P256_POINT_BYTES or raw_pub[0] != 0x04:
+        raise ValueError("public key must be a 65-byte uncompressed P-256 point (0x04 || X || Y)")
+    der = _P256_SPKI_PREFIX + raw_pub
+    b64 = base64.b64encode(der).decode("ascii")
+    lines = [b64[i : i + 64] for i in range(0, len(b64), 64)]
+    return ("-----BEGIN PUBLIC KEY-----\n" + "\n".join(lines) + "\n-----END PUBLIC KEY-----\n").encode("ascii")
+
+
+def _verify_bytes_openssl(raw_pub: bytes, message: bytes, raw_sig: bytes) -> bool:
+    openssl = shutil.which("openssl")
+    if not openssl:
+        raise RuntimeError("Neither `cryptography` nor `openssl` is available for P-256 verification")
+    pub_pem = _uncompressed_point_to_spki_pem(raw_pub)
+    der_sig = _raw_rs_to_der(raw_sig)
+    with tempfile.TemporaryDirectory() as td:
+        td_path = Path(td)
+        pub_path = td_path / "pub.pem"
+        msg_path = td_path / "msg.bin"
+        sig_path = td_path / "sig.der"
+        pub_path.write_bytes(pub_pem)
+        msg_path.write_bytes(message)
+        sig_path.write_bytes(der_sig)
+        proc = subprocess.run(
+            [openssl, "dgst", "-sha256", "-verify", str(pub_path), "-signature", str(sig_path), str(msg_path)],
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+        )
+        return proc.returncode == 0
+
+
+def verify_bytes(
+    pubkey_b64: str,
+    message: bytes,
+    sig_b64: str,
+    *,
+    _force_openssl: bool = False,
+) -> bool:
+    """Verify raw 64-byte ``r || s`` P-256 SHA-256 signature (padded base64) over ``message``."""
+    try:
+        raw_pub = base64.b64decode(pubkey_b64 or "", validate=True)
+        raw_sig = base64.b64decode(sig_b64 or "", validate=True)
+    except Exception:  # noqa: BLE001
+        return False
+    if len(raw_pub) != _P256_POINT_BYTES or raw_pub[0] != 0x04 or len(raw_sig) != 64:
+        return False
+    if not _force_openssl:
+        try:
+            from cryptography.exceptions import InvalidSignature
+            from cryptography.hazmat.primitives import hashes
+            from cryptography.hazmat.primitives.asymmetric import ec
+            from cryptography.hazmat.primitives.asymmetric import utils as asym_utils
+
+            pub = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), raw_pub)
+            r = int.from_bytes(raw_sig[:32], "big")
+            s = int.from_bytes(raw_sig[32:], "big")
+            der_sig = asym_utils.encode_dss_signature(r, s)
+            pub.verify(der_sig, message, ec.ECDSA(hashes.SHA256()))
+            return True
+        except InvalidSignature:
+            return False
+        except ImportError:
+            pass
+        except Exception:  # noqa: BLE001
+            return False
+    try:
+        return _verify_bytes_openssl(raw_pub, message, raw_sig)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def verify_space_doc(
+    envelope: Dict[str, Any],
+    *,
+    expected_handle: Optional[str] = None,
+    max_clock_skew_s: int = 300,
+    now: Optional[int] = None,
+    _force_openssl: bool = False,
+) -> Dict[str, Any]:
+    """Verify a signed ``space.json`` v1 envelope offline (P-256 SHA-256 over ``aitherspace.v1.``)."""
+    fail = lambda msg: {
+        "valid": False,
+        "error": msg,
+        "handle": "",
+        "pubkey": "",
+        "anon_handle": "",
+        "issued_at": 0,
+        "config": {},
+    }
+    if not isinstance(envelope, dict):
+        return fail("envelope must be a JSON object")
+    if envelope.get("v") != 1:
+        return fail(f"unsupported envelope version: {envelope.get('v')!r}")
+
+    payload_b64 = envelope.get("payload")
+    sig_b64 = envelope.get("sig")
+    pubkey_b64 = envelope.get("pubkey")
+    if not isinstance(payload_b64, str) or not payload_b64:
+        return fail("missing payload")
+    if not isinstance(sig_b64, str) or not sig_b64:
+        return fail("missing signature (unsigned space.json)")
+    if not isinstance(pubkey_b64, str) or not pubkey_b64:
+        return fail("missing pubkey")
+
+    try:
+        raw_pub = base64.b64decode(pubkey_b64, validate=True)
+    except Exception:  # noqa: BLE001
+        return fail("invalid base64 pubkey")
+    if len(raw_pub) != _P256_POINT_BYTES or raw_pub[0] != 0x04:
+        return fail("pubkey must be a 65-byte uncompressed P-256 point")
+
+    try:
+        raw_sig = base64.b64decode(sig_b64, validate=True)
+    except Exception:  # noqa: BLE001
+        return fail("invalid base64 signature")
+    if len(raw_sig) != 64:
+        return fail("signature must be raw 64-byte r||s")
+
+    if not verify_bytes(pubkey_b64, SIGN_PREFIX + payload_b64.encode("ascii"), sig_b64, _force_openssl=_force_openssl):
+        return fail("P-256 signature verification failed")
+
+    try:
+        raw_doc = base64.b64decode(payload_b64, validate=True)
+        inner = json.loads(raw_doc.decode("utf-8"))
+    except Exception:  # noqa: BLE001
+        return fail("invalid base64/JSON payload")
+
+    if not isinstance(inner, dict) or inner.get("v") != 1:
+        return fail("inner document must be a v1 JSON object")
+    if inner.get("pubkey") != pubkey_b64:
+        return fail("inner pubkey does not match envelope pubkey")
+
+    handle = inner.get("handle")
+    if not isinstance(handle, str) or not handle.strip():
+        return fail("inner handle must be a non-empty string")
+    if expected_handle and handle != expected_handle:
+        return fail(f"handle mismatch: expected {expected_handle!r}, got {handle!r}")
+
+    issued_at = inner.get("issued_at")
+    if isinstance(issued_at, bool) or not isinstance(issued_at, int) or issued_at <= 0:
+        return fail("inner issued_at must be a positive integer")
+    cur_now = int(now if now is not None else time.time())
+    if max_clock_skew_s >= 0 and issued_at > cur_now + max_clock_skew_s:
+        return fail("inner issued_at exceeds allowed clock skew")
+
+    config = inner.get("config")
+    if not isinstance(config, dict):
+        return fail("inner config must be a JSON object")
+
+    return {
+        "valid": True,
+        "error": "",
+        "handle": handle,
+        "pubkey": pubkey_b64,
+        "anon_handle": derive_anon_handle(pubkey_b64),
+        "issued_at": issued_at,
+        "config": config,
+    }
+
+
+def sign_rotate_intent(
+    *,
+    handle: str,
+    recovery_key_path: Path,
+    new_pubkey_b64: str,
+    issued_at: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Build a Genesis ``/api/anon-space/rotate`` v1 intent envelope signed by the recovery key."""
+    clean_handle = (handle or "").strip()
+    if not clean_handle:
+        raise ValueError("handle is required for key rotation")
+    raw_new = base64.b64decode(new_pubkey_b64 or "", validate=True)
+    if len(raw_new) != _P256_POINT_BYTES or raw_new[0] != 0x04:
+        raise ValueError("new_pubkey_b64 must be a 65-byte uncompressed P-256 point")
+
+    recovery_pub = load_pubkey_b64(recovery_key_path)
+    if new_pubkey_b64 == recovery_pub:
+        raise ValueError("recovery key cannot nominate itself as the new primary signing key")
+
+    inner = {
+        "v": 1,
+        "typ": ROTATE_INTENT,
+        "handle": clean_handle,
+        "pubkey": recovery_pub,
+        "new_pubkey": new_pubkey_b64,
+        "issued_at": int(issued_at if issued_at is not None else time.time()),
+    }
+    raw_bytes = json.dumps(inner, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    payload_b64 = base64.b64encode(raw_bytes).decode("ascii")
+    sig_b64 = sign_bytes(recovery_key_path, SIGN_PREFIX + payload_b64.encode("ascii"))
+    return {
+        "v": 1,
+        "payload": payload_b64,
+        "sig": sig_b64,
+        "pubkey": recovery_pub,
+    }

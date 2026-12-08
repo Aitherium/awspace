@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "awspace"
-version = "0.2.0"
+version = "1.0.0"
 description = "Turn any README.md or Space template into a GitHub Pages site and AitherSpaces org/profile card — zero deps, offline-first."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -28,6 +28,10 @@ Issues = "https://github.com/Aitherium/awspace/issues"
 [tool.setuptools]
 packages = ["awspace"]
 license-files = ["LICENSE"]
+include-package-data = true
+
+[tool.setuptools.package-data]
+awspace = ["schemas/*.json"]
 
 [tool.ruff]
 line-length = 100
