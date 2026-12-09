@@ -297,15 +297,16 @@ def verify_space_doc(
     _force_openssl: bool = False,
 ) -> Dict[str, Any]:
     """Verify a signed ``space.json`` v1 envelope offline (P-256 SHA-256 over ``aitherspace.v1.``)."""
-    fail = lambda msg: {
-        "valid": False,
-        "error": msg,
-        "handle": "",
-        "pubkey": "",
-        "anon_handle": "",
-        "issued_at": 0,
-        "config": {},
-    }
+    def fail(msg: str) -> Dict[str, Any]:
+        return {
+            "valid": False,
+            "error": msg,
+            "handle": "",
+            "pubkey": "",
+            "anon_handle": "",
+            "issued_at": 0,
+            "config": {},
+        }
     if not isinstance(envelope, dict):
         return fail("envelope must be a JSON object")
     if envelope.get("v") != 1:

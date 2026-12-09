@@ -1,9 +1,17 @@
 {
+  "schemaVersion": "1",
   "name": "awspace",
-  "version": "1.0.0",
+  "description": "Turn any README.md or Space template into a GitHub Pages site and AitherSpaces org/profile card.",
+  "url": "https://aitherium.github.io/awspace/",
+  "repository": "https://github.com/Aitherium/awspace",
   "kind": "tool",
-  "summary": "Turn any README.md or Space template into a GitHub Pages site and AitherSpaces org/profile card — zero deps, offline-first.",
-  "composes": ["awgit", "awseal", "awtunnel"],
-  "entry": "awspace",
-  "license": "MIT"
+  "status": "public",
+  "adopt": "Run awspace init && awspace build on any repo with a README.md.",
+  "pairs_with": [
+    "awgit",
+    "awseal",
+    "awshare",
+    "awtunnel"
+  ],
+  "includes": []
 }
