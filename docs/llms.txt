@@ -1,0 +1,32 @@
+# awspace
+
+> Turn any README.md or Space template into a GitHub Pages site and AitherSpaces org/profile card.
+
+Setting up a Space or Organization Card should take one README.md and one push, without handing hosting or identity to a third-party platform.
+
+## Install
+
+```
+pip install awspace
+```
+
+## Use it in 30 seconds
+
+Run awspace init && awspace build on any repo with a README.md.
+
+## Composes with
+
+- [awgit](https://aitherium.github.io/awgit/) — Semantic version control on top of git — edit-ops and leases.
+- [awseal](https://aitherium.github.io/awseal/) — Sign an artifact so a stranger can verify it.
+- [awshare](https://aitherium.github.io/awshare/) — Publish an artifact and fetch it back verified.
+- [awtunnel](https://aitherium.github.io/awtunnel/) — Reach a service that has no public address.
+
+## Where it lives
+
+- Repo: https://github.com/Aitherium/awspace
+- Docs: https://aitherium.github.io/awspace/
+- Manifest (keys + the one-line adoption story): https://aitherium.github.io/awspace/aither-manifest.json
+
+This repository is mirrored from the AitherOS monorepo by `.github/workflows/sync-awspace.yml`; hand edits made here are overwritten on the next sync — change the source instead.
+
+Everything Aitherium, in one file for agents: https://aitherium.com/llms.txt
