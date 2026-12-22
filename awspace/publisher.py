@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -10,7 +11,7 @@ import subprocess
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from awspace import __version__
 from awspace.builder import build_space, resolve_space_config
@@ -243,3 +244,196 @@ def publish_space(
         "dry_run": False,
         "steps": steps,
     }
+
+
+_APP_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,47}$")
+_APP_RUNTIMES = frozenset({"html-sandbox", "a30-run", "darkmatter-3d", "external-embed", "fleet-agent"})
+_MAX_HTML_BUNDLE_BYTES = 512 * 1024
+_CSS_LINK_RE = re.compile(
+    r"""<link\b[^>]*rel=["']stylesheet["'][^>]*href=["']([^"']+)["'][^>]*/?>""",
+    re.IGNORECASE,
+)
+_JS_SRC_RE = re.compile(
+    r"""<script\b[^>]*src=["']([^"']+)["'][^>]*>\s*</script>""",
+    re.IGNORECASE,
+)
+
+
+def _resolve_local_asset(root: Path, href: str) -> Optional[Path]:
+    raw = (href or "").strip()
+    if not raw or raw.startswith(("http://", "https://", "//", "data:", "mailto:", "#")):
+        return None
+    clean = raw.split("?", 1)[0].split("#", 1)[0]
+    if ".." in Path(clean).parts:
+        raise ValueError(f"Asset path traversal refused: {href!r}")
+    candidate = (root / clean).resolve()
+    root_resolved = root.resolve()
+    try:
+        candidate.relative_to(root_resolved)
+    except ValueError as exc:
+        raise ValueError(f"Asset escapes app root: {href!r}") from exc
+    return candidate if candidate.is_file() else None
+
+
+def bundle_html_app(source_dir: Path) -> Tuple[str, str]:
+    """Read index.html and inline local CSS/JS assets (<=512 KB, no traversal).
+
+    Returns ``(html_bundle, sha256_hex)``.
+    """
+    root = Path(source_dir).resolve()
+    if root.is_file() and root.suffix.lower() in (".html", ".htm"):
+        entry = root
+        root = root.parent
+    else:
+        entry = None
+        for cand in (root / "index.html", root / "dist" / "index.html", root / "dist" / "site" / "index.html"):
+            if cand.is_file():
+                entry = cand
+                root = cand.parent
+                break
+        if entry is None:
+            raise FileNotFoundError(f"No index.html found under {source_dir}")
+
+    html = entry.read_text(encoding="utf-8")
+
+    def _inline_css(m: re.Match[str]) -> str:
+        asset = _resolve_local_asset(root, m.group(1))
+        if asset is None:
+            return m.group(0)
+        css = asset.read_text(encoding="utf-8")
+        return f"<style>\n{css}\n</style>"
+
+    def _inline_js(m: re.Match[str]) -> str:
+        asset = _resolve_local_asset(root, m.group(1))
+        if asset is None:
+            return m.group(0)
+        js = asset.read_text(encoding="utf-8")
+        return f"<script>\n{js}\n</script>"
+
+    bundled = _CSS_LINK_RE.sub(_inline_css, html)
+    bundled = _JS_SRC_RE.sub(_inline_js, bundled)
+    encoded = bundled.encode("utf-8")
+    if len(encoded) > _MAX_HTML_BUNDLE_BYTES:
+        raise ValueError(
+            f"Bundled HTML app is {len(encoded)} bytes, exceeding the {_MAX_HTML_BUNDLE_BYTES}-byte cap"
+        )
+    return bundled, hashlib.sha256(encoded).hexdigest()
+
+
+def _load_default_aither_token() -> Optional[str]:
+    env_tok = (os.environ.get("AITHER_TOKEN") or "").strip()
+    if env_tok:
+        return env_tok
+    auth_path = Path.home() / ".aither" / "auth.json"
+    if auth_path.is_file():
+        try:
+            data = json.loads(auth_path.read_text(encoding="utf-8"))
+            for k in ("access_token", "token", "bearer_token"):
+                val = str(data.get(k) or "").strip()
+                if val:
+                    return val
+        except Exception:
+            return None
+    return None
+
+
+def deploy_app_space(
+    source_dir: Optional[Path] = None,
+    *,
+    handle: str,
+    slug: str,
+    name: Optional[str] = None,
+    summary: str = "",
+    runtime: str = "html-sandbox",
+    deployed_url: str = "",
+    source_url: str = "",
+    tags: Optional[List[str]] = None,
+    api_base: str = "https://spaces.aitherium.com",
+    token: Optional[str] = None,
+    dry_run: bool = False,
+) -> Dict[str, Any]:
+    """Package and deploy a live runnable App Space to AitherSpaces."""
+    clean_handle = (handle or "").strip().lower()
+    if not clean_handle:
+        raise ValueError("handle is required")
+    clean_slug = (slug or "").strip().lower()
+    if not _APP_SLUG_RE.match(clean_slug):
+        raise ValueError(f"Invalid app slug {slug!r}; expected lowercase [a-z0-9-] (2-48 chars)")
+    rt = (runtime or "html-sandbox").strip().lower()
+    if rt not in _APP_RUNTIMES:
+        raise ValueError(f"Unsupported runtime {runtime!r}; choose from {sorted(_APP_RUNTIMES)}")
+
+    html_bundle = ""
+    digest = ""
+    if rt == "html-sandbox":
+        if source_dir is None:
+            raise ValueError("source_dir is required for html-sandbox runtime")
+        html_bundle, digest = bundle_html_app(Path(source_dir))
+    elif rt in ("a30-run", "darkmatter-3d", "external-embed"):
+        url = (deployed_url or "").strip()
+        if not (url.startswith("https://") or url.startswith("http://127.0.0.1") or url.startswith("http://localhost")):
+            raise ValueError(f"{rt} runtime requires a valid https:// (or localhost) --url")
+        deployed_url = url
+
+    payload: Dict[str, Any] = {
+        "slug": clean_slug,
+        "name": (name or clean_slug.replace("-", " ").title()).strip(),
+        "summary": (summary or "").strip(),
+        "runtime": rt,
+        "deployed_url": (deployed_url or "").strip(),
+        "html": html_bundle,
+        "source_url": (source_url or "").strip(),
+        "tags": [str(t).strip() for t in (tags or []) if str(t).strip()][:12],
+        "sha256": digest,
+    }
+    base = api_base.rstrip("/")
+    endpoint = f"{base}/api/myspace/{clean_handle}/apps"
+    app_url = f"{base}/spaces/{clean_handle}/{clean_slug}"
+
+    if dry_run:
+        return {
+            "ok": True,
+            "dry_run": True,
+            "endpoint": endpoint,
+            "app_url": app_url,
+            "sha256": digest,
+            "bytes": len(html_bundle.encode("utf-8")),
+            "payload": payload,
+        }
+
+    auth_token = token or _load_default_aither_token()
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": f"awspace/{__version__}",
+    }
+    if auth_token:
+        headers["Authorization"] = f"Bearer {auth_token}"
+
+    req = urllib.request.Request(
+        endpoint,
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+        headers=headers,
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+            return {
+                "ok": True,
+                "dry_run": False,
+                "status": resp.status,
+                "endpoint": endpoint,
+                "app_url": body.get("app_url") or app_url,
+                "sha256": digest,
+                "response": body,
+            }
+    except urllib.error.HTTPError as exc:
+        err_text = exc.read().decode("utf-8", errors="replace")[:400]
+        return {
+            "ok": False,
+            "dry_run": False,
+            "status": exc.code,
+            "endpoint": endpoint,
+            "error": err_text,
+        }

@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional
 from awspace import __version__
 from awspace.builder import TEMPLATES, build_space, init_space, resolve_space_config
 from awspace.frontmatter import parse_readme
-from awspace.publisher import publish_space
+from awspace.publisher import deploy_app_space, publish_space
 from awspace.signing import (
     DEFAULT_KEY_PATH,
     derive_anon_handle,
@@ -136,6 +136,36 @@ def _cmd_publish(args: argparse.Namespace) -> int:
         for step in result["steps"]:
             print(f"  - {step['step']}: {step['status']}")
     return 0
+
+
+def _cmd_deploy(args: argparse.Namespace) -> int:
+    tags = [t.strip() for t in (args.tags or "").split(",") if t.strip()]
+    result = deploy_app_space(
+        Path(args.dir) if args.dir else None,
+        handle=args.handle,
+        slug=args.slug,
+        name=args.name,
+        summary=args.summary or "",
+        runtime=args.runtime,
+        deployed_url=args.url or "",
+        source_url=args.source_url or "",
+        tags=tags,
+        api_base=args.api,
+        token=args.token,
+        dry_run=args.dry_run,
+    )
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        if result.get("ok"):
+            mode = " (dry-run)" if result.get("dry_run") else ""
+            print(f"Deployed App Space{mode}: {result.get('app_url')}")
+            if result.get("sha256"):
+                print(f"SHA-256: {result['sha256']}")
+        else:
+            print(f"Deploy failed (HTTP {result.get('status')}): {result.get('error')}", file=sys.stderr)
+            return 1
+    return 0 if result.get("ok") else 1
 
 
 def _cmd_templates(args: argparse.Namespace) -> int:
@@ -408,6 +438,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_pub.add_argument("--dry-run", action="store_true", help="Build locally and print planned remote steps")
     p_pub.add_argument("--json", action="store_true")
     p_pub.set_defaults(func=_cmd_publish)
+
+    p_dep = sub.add_parser("deploy", help="Package and deploy a live runnable App Space to AitherSpaces")
+    p_dep.add_argument("dir", nargs="?", default=".", help="App directory containing index.html (for html-sandbox)")
+    p_dep.add_argument("--handle", required=True, help="Target AitherSpaces handle (e.g. david)")
+    p_dep.add_argument("--slug", required=True, help="App slug (e.g. zeal-playground)")
+    p_dep.add_argument("--name", help="Display title for the App Space")
+    p_dep.add_argument("--summary", default="", help="One-line description")
+    p_dep.add_argument(
+        "--runtime",
+        choices=["html-sandbox", "a30-run", "darkmatter-3d", "external-embed", "fleet-agent"],
+        default="html-sandbox",
+    )
+    p_dep.add_argument("--url", default="", help="Live https:// URL (for a30-run, darkmatter-3d, external-embed)")
+    p_dep.add_argument("--source-url", default="", help="Optional https:// source repository URL")
+    p_dep.add_argument("--tags", default="", help="Comma-separated tags")
+    p_dep.add_argument("--api", default="https://spaces.aitherium.com", help="AitherSpaces API base URL")
+    p_dep.add_argument("--token", help="Bearer token (defaults to AITHER_TOKEN or ~/.aither/auth.json)")
+    p_dep.add_argument("--dry-run", action="store_true", help="Bundle and validate locally without uploading")
+    p_dep.add_argument("--json", action="store_true")
+    p_dep.set_defaults(func=_cmd_deploy)
 
     p_tpl = sub.add_parser("templates", help="List available AitherSpaces templates")
     p_tpl.add_argument("--json", action="store_true")
